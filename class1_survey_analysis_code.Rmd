@@ -1,0 +1,217 @@
+---
+title: "class1_survey_analysis_code"
+author: "Eyerusalem Zewde"
+date: "2025-08-28"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+```{r}
+library(tidyverse)
+library(readr)
+library(dplyr)
+library(ggplot2)
+library(ggrepel)
+```
+```{r:Q1}
+#importing data
+C1survey <- read.csv("C:\\Users\\getey\\Downloads\\C1Survey.csv")
+```
+
+
+```{r, Q2}
+#Determining number of observations
+
+dim.data.frame(C1survey)
+```
+```{r, Q3}
+#Rename and display the rename
+colnames(C1survey)
+
+
+C1survey<-C1survey %>%
+  rename_with(~ c("id", "like_cats", "like_dogs", "have_desert", "slogan", "fav_day",
+"larkORowl", "fav_food", "fav_drink", "fav_season", "fav_month",
+"hobby", "program", "specialization", "stat_software", "r_exp",
+"coding_comfort", "coding_length", "top_three", "public_health_interest",
+"fav_num", "bday", "bmonth", "country", "state", "city",
+"highest_educ_level"),
+.cols = 1:27)
+```
+```{r,Q4}
+#determine and display the number of factor, integer, numerical, and character variables
+# Create a named vector with counts of variable types
+var_types <- c(
+  Character = sum(sapply(C1survey, is.character)),
+  Factor    = sum(sapply(C1survey, is.factor)),
+  Integer   = sum(sapply(C1survey, is.integer)),
+  Numeric   = sum(sapply(C1survey, is.numeric))
+)
+
+# Convert to data frame for table display
+var_type_table <- data.frame(
+  Type = names(var_types),
+  Count = as.vector(var_types)
+)
+
+# Print the table
+print(var_type_table)
+
+```
+```{r,Q5}
+# a) Check for unusual or missing values in bday and bmonth
+
+# Show the current variable types
+sapply(C1survey[c("bday", "bmonth")], class)
+
+# Display frequency tables (with NA counts included)
+cat("\n📊 Raw bday values (with NA):\n")
+print(table(C1survey$bday, useNA = "ifany"))
+
+cat("\n📊 Raw bmonth values (with NA):\n")
+print(table(C1survey$bmonth, useNA = "ifany"))
+
+# b) CLEANUP PLAN FOR UNUSUAL VALUES:
+# - Accept bday values only if they are integers 1 to 31; else set to NA
+# - Accept bmonth values only if they are integers 1 to 12
+#   OR valid month names (e.g., "January", "Jan") → convert to 1–12
+# - Create new columns: bday_clean, bmonth_clean (don't overwrite original)
+# Create lookup tables for month names and abbreviations
+
+month_lookup_full <- setNames(1:12, tolower(month.name))  # e.g., "january" = 1
+month_lookup_abb  <- setNames(1:12, tolower(month.abb))   # e.g., "jan"     = 1
+
+# Begin cleaning
+C1survey <- C1survey |>
+  mutate(
+    # Extract numeric parts if possible
+    bday_num   = suppressWarnings(as.numeric(parse_number(as.character(bday)))),
+    bmonth_num = suppressWarnings(as.numeric(parse_number(as.character(bmonth)))),
+    
+    # Convert any text months to lowercase and remove whitespace
+    bmonth_str = tolower(trimws(as.character(bmonth)))
+  ) |>
+  # Fill in bmonth_num using name or abbreviation match
+  mutate(
+    bmonth_num = ifelse(
+      is.na(bmonth_num) & bmonth_str %in% names(month_lookup_full),
+      month_lookup_full[bmonth_str],
+      bmonth_num
+    ),
+    bmonth_num = ifelse(
+      is.na(bmonth_num) & bmonth_str %in% names(month_lookup_abb),
+      month_lookup_abb[bmonth_str],
+      bmonth_num
+    )
+  ) |>
+  # Validate cleaned values: only keep legal values
+  mutate(
+    bday_clean   = ifelse(bday_num   >= 1 & bday_num   <= 31, bday_num,   NA_real_),
+    bmonth_clean = ifelse(bmonth_num >= 1 & bmonth_num <= 12, bmonth_num, NA_real_)
+  )
+
+# After cleaning: Show updated frequency tables
+
+cat("\n✅ Cleaned bday values (1–31 only):\n")
+print(table(C1survey$bday_clean, useNA = "ifany"))
+
+cat("\n✅ Cleaned bmonth values (1–12 only):\n")
+print(table(C1survey$bmonth_clean, useNA = "ifany"))
+
+# c) Cleaned median bday and bmonth
+
+C1survey <- C1survey |>
+  mutate(
+    bday_clean   = as.numeric(bday_clean),
+    bmonth_clean = as.numeric(bmonth_clean)
+  )
+
+# Calculate medians
+median_bday   <- median(C1survey$bday_clean, na.rm = TRUE)
+median_bmonth <- median(C1survey$bmonth_clean, na.rm = TRUE)
+
+# Print labeled results
+cat("Median birthday (day):", median_bday, "\n")
+cat("Median birth month:", median_bmonth, "\n")
+
+```
+```{r, Q6}
+## a) Create season by Northern Meteorological definition
+# Winter: Dec, Jan, Feb
+# Spring: Mar, Apr, May
+# Summer: Jun, Jul, Aug
+# Fall:   Sep, Oct, Nov
+C1survey <- C1survey |>
+  mutate(
+    bseason = case_when(
+      bmonth_clean %in% c(12, 1, 2)  ~ "Winter",
+      bmonth_clean %in% c(3,  4, 5)  ~ "Spring",
+      bmonth_clean %in% c(6,  7, 8)  ~ "Summer",
+      bmonth_clean %in% c(9, 10, 11) ~ "Fall",
+      TRUE                           ~ NA_character_
+    ),
+    bseason = factor(bseason, levels = c("Winter", "Spring", "Summer", "Fall"))
+  )
+
+## b) Table of bmonths (rows) by Seasons (columns) to check coding
+tab_month_season <- with(C1survey, table(bmonth_clean, bseason, useNA = "ifany"))
+tab_month_season
+
+## c) Sum the columns to answer: how many classmates were born in each season?
+# Use addmargins to add column sums (column totals appear in a new "Sum" row)
+tab_with_totals <- addmargins(tab_month_season, margin = 1)
+tab_with_totals
+
+# Extract the season totals from the "Sum" row
+season_counts <- as.vector(tab_with_totals["Sum", ])
+names(season_counts) <- colnames(tab_with_totals)
+
+# Drop any NA "season" column if present; then print the final answer
+if ("<NA>" %in% names(season_counts)) {
+  season_counts <- season_counts[setdiff(names(season_counts), "<NA>")]
+}
+
+season_counts
+```
+```{r,Q7}
+# My research_question is "Do students in different academic programs tend to prefer different days of the week?I wanted to see if students in different academic programs (e.g., MPH, MSW, MS) have different favorite days of the week. I created a grouped bar chart that compares how many students from each program picked each day as their favorite.
+# Load ggplot2 if needed
+library(ggplot2)
+
+# Step 1: Filter to rows with non-missing favorite day and program
+program_day <- C1survey %>%
+  filter(!is.na(fav_day) & !is.na(program))
+
+# Step 2: Grouped bar chart – each program gets bars for each day
+ggplot(program_day, aes(x = fav_day, fill = program)) +
+  geom_bar(position = "dodge") +
+  labs(
+    title = "Favorite Day of the Week by Program",
+    x = "Favorite Day",
+    y = "Number of Students",
+    fill = "Program"
+  ) +
+  theme_minimal()
+```
+
+## R Markdown
+
+This is an R Markdown document. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
+
+When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
+
+```{r cars}
+summary(cars)
+```
+
+## Including Plots
+
+You can also embed plots, for example:
+
+```{r pressure, echo=FALSE}
+plot(pressure)
+```
+
+Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.
